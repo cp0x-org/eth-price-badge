@@ -13,10 +13,10 @@ a small one that asks the exchanges directly, with a fallback when one of them d
 
 ## What you get
 
-- The badge shows the price in whole dollars (`2418`). From $10,000 on it switches to `10.2k`.
-- The badge turns green when the price went up since the previous update and red when it went down. If the price
-  did not change, the color stays. The first reading after the browser starts is graphite.
-- Hover over the icon to see the exact price, the source and the time of the last update.
+- The badge shows whole units of the quoted currency (`2418`). At 10,000 it switches to compact notation (`10.2k`).
+- Green means a rise and red means a fall on the same exchange and pair. An unchanged price keeps the color.
+  The first reading after startup or a switch of exchange or pair is graphite.
+- Hover over the icon to see the pair, exact price, exchange and time of the last update.
 - Click the icon to refresh right away.
 - If neither exchange answers, the badge keeps the last known price on a grey background and the tooltip shows the
   error.

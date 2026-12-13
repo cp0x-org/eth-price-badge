@@ -7,18 +7,18 @@
 // export async function ensureAlarm(): chrome.alarms.get(ALARM); if absent ->
 //   chrome.alarms.create(ALARM, { periodInMinutes: 0.5 }). Existing alarm -> no create.
 // export async function refresh(): never throws.
-//   prev = (await chrome.storage.session.get('state')).state  // {price, color, source, at(ms)} or undefined
+//   prev = (await chrome.storage.session.get('state')).state  // {price, color, source, quote, at(ms)} or undefined
 //   success (fetchEthPrice with (url, init) => globalThis.fetch(url, init)):
-//     color = nextColor(prev?.price, price, prev?.color)
+//     color = nextColor(...) only for the same source and quote. Otherwise COLOR_NEUTRAL.
 //     chrome.action.setBadgeText({text: formatBadge(price)})
 //     chrome.action.setBadgeBackgroundColor({color})
 //     chrome.action.setBadgeTextColor({color: badgeTextColor(color)})
-//     chrome.action.setTitle({title: formatTitle({price, source, at: new Date(at)})})
-//     chrome.storage.session.set({state: {price, color, source, at}})   // at = Date.now() ms
+//     chrome.action.setTitle({title: formatTitle({price, source, quote, at: new Date(at)})})
+//     chrome.storage.session.set({state: {price, color, source, quote, at}})   // at = Date.now() ms
 //   failure: badge text untouched if prev exists, otherwise setBadgeText({text: '?'});
 //     setBadgeBackgroundColor({color: COLOR_STALE}); setBadgeTextColor({color: badgeTextColor(COLOR_STALE)});
 //     setTitle({title: formatErrorTitle({error: err.message, lastPrice: prev?.price ?? null,
-//                                        lastAt: prev ? new Date(prev.at) : null})});
+//                                        lastQuote: prev?.quote, lastAt: prev ? new Date(prev.at) : null})});
 //     stored state is not changed.
 //   Concurrent calls are coalesced: while one refresh is in flight, further calls (alarm, click, events)
 //   return that same in-flight promise and start no request; the next call after it settles fetches again.
@@ -77,7 +77,7 @@ function setPrices(binancePrice, coinbasePrice = 2410.735) {
     }
     if (url === COINBASE_URL) {
       if (coinbasePrice === 'fail') throw new TypeError('Failed to fetch');
-      return { ok: true, status: 200, json: async () => ({ data: { amount: String(coinbasePrice) } }) };
+      return { ok: true, status: 200, json: async () => ({ data: { base: 'ETH', currency: 'USD', amount: String(coinbasePrice) } }) };
     }
     throw new Error(`unexpected url ${url}`);
   };
@@ -126,7 +126,36 @@ test('first successful refresh: badge text, neutral color, white text, title, st
   assert.equal(typeof st.at, 'number');
   assert.ok(Math.abs(Date.now() - st.at) < 5000);
   assert.deepEqual(last(env.calls, 'setTitle'),
-    ['setTitle', { title: formatTitle({ price: 2414.6, source: 'Binance', at: new Date(st.at) }) }]);
+    ['setTitle', { title: formatTitle({ price: 2414.6, source: 'Binance', quote: 'USDT', at: new Date(st.at) }) }]);
+});
+
+test('switching exchanges never fabricates a move, including on return', async () => {
+  const env = makeChrome();
+  const mod = await load(env);
+  for (const [primary, fallback, quote, color] of [
+    [1000, 1001, 'USDT', COLOR_NEUTRAL],
+    ['fail', 1001, 'USD', COLOR_NEUTRAL],
+    [1000, 1001, 'USDT', COLOR_NEUTRAL],
+    [1002, 1001, 'USDT', COLOR_UP],
+    ['fail', 1002, 'USD', COLOR_NEUTRAL],
+    ['fail', 1000, 'USD', COLOR_DOWN],
+  ]) {
+    setPrices(primary, fallback);
+    await mod.refresh();
+    assert.equal(last(env.calls, 'setBadgeBackgroundColor')[1].color, color);
+    assert.ok(last(env.calls, 'setTitle')[1].title.startsWith('ETH/' + quote + ' '));
+    assert.equal(env.storage.state.quote, quote);
+  }
+});
+
+test('a changed or missing quote invalidates a stored direction even on the same source', async () => {
+  for (const quote of ['USD', undefined]) {
+    const state = { source: 'Binance', quote, price: 1000, color: COLOR_UP, at: Date.now() };
+    const env = makeChrome({ storage: { state } });
+    setPrices(1000);
+    await (await load(env)).refresh();
+    assert.equal(env.storage.state.color, COLOR_NEUTRAL);
+  }
 });
 
 test('direction colors across refreshes; unchanged keeps color', async () => {
@@ -171,7 +200,7 @@ test('all sources fail after a success: stale color, old text kept, error title,
   assert.deepEqual(last(env.calls, 'setBadgeTextColor'), ['setBadgeTextColor', { color: badgeTextColor(COLOR_STALE) }]);
   assert.deepEqual(env.storage.state, before);
   const title = last(env.calls, 'setTitle')[1].title;
-  const expectedPrefix = formatErrorTitle({ error: 'X', lastPrice: 2414.6, lastAt: new Date(before.at) })
+  const expectedPrefix = formatErrorTitle({ error: 'X', lastPrice: 2414.6, lastQuote: 'USDT', lastAt: new Date(before.at) })
     .split('\n').slice(1).join('\n');
   assert.ok(title.startsWith('ETH: price update failed ('), title);
   assert.match(title, /Binance/);

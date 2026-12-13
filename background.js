@@ -23,14 +23,15 @@ async function refreshOnce() {
   let prev;
   try {
     prev = (await chrome.storage.session.get('state')).state;
-    const { price, source } = await fetchEthPrice((url, init) => globalThis.fetch(url, init));
-    const color = nextColor(prev?.price, price, prev?.color);
+    const { price, source, quote } = await fetchEthPrice((url, init) => globalThis.fetch(url, init));
+    const comparable = quote && prev?.source === source && prev.quote === quote;
+    const color = nextColor(comparable ? prev.price : null, price, prev?.color);
     const at = Date.now();
     await chrome.action.setBadgeText({ text: formatBadge(price) });
     await chrome.action.setBadgeBackgroundColor({ color });
     await chrome.action.setBadgeTextColor({ color: badgeTextColor(color) });
-    await chrome.action.setTitle({ title: formatTitle({ price, source, at: new Date(at) }) });
-    await chrome.storage.session.set({ state: { price, color, source, at } });
+    await chrome.action.setTitle({ title: formatTitle({ price, source, quote, at: new Date(at) }) });
+    await chrome.storage.session.set({ state: { price, color, source, quote, at } });
   } catch (error) {
     try {
       if (!prev) await chrome.action.setBadgeText({ text: '?' });
@@ -40,6 +41,7 @@ async function refreshOnce() {
         title: formatErrorTitle({
           error: error instanceof Error ? error.message : String(error),
           lastPrice: prev?.price ?? null,
+          lastQuote: prev?.quote,
           lastAt: prev ? new Date(prev.at) : null,
         }),
       });

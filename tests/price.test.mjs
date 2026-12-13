@@ -1,8 +1,8 @@
 // Contract of price.js — pure logic of the ETH price badge (no chrome.* here).
 //
 // Exports:
-//   SOURCES: [{ name, url, init?, parse(json) -> number }] in priority order.
-//   fetchEthPrice(fetchImpl, sources = SOURCES, timeoutMs = 10000) -> Promise<{ price, source }>
+//   SOURCES: [{ name, quote?, url, init?, parse(json) -> number }] in priority order.
+//   fetchEthPrice(fetchImpl, sources = SOURCES, timeoutMs = 10000) -> Promise<{ price, source, quote? }>
 //     Tries sources in order. A source fails on: fetch rejecting, !res.ok, res.json() rejecting,
 //     parse() throwing, a result that is not a finite number > 0, or no answer within timeoutMs
 //     (fetchImpl gets init.signal and must be aborted). All failed -> rejects with an Error whose
@@ -17,10 +17,10 @@
 //   formatUsd(price) -> '$' + price.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})
 //   formatTime(date) -> date.toLocaleTimeString(undefined,
 //     {hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'})  // browser locale, 24h
-//   formatTitle({price, source, at}) ->
-//     `ETH ${formatUsd(price)} · ${source} · ${formatTime(at)}\nClick to refresh now`
-//   formatErrorTitle({error, lastPrice, lastAt}) ->
-//     `ETH: price update failed (${error})\nLast: ${formatUsd(lastPrice)} at ${formatTime(lastAt)}\nClick to retry`
+//   formatTitle({price, source, quote, at}) ->
+//     `ETH/${quote} ${formattedPrice} · ${source} · ${formatTime(at)}\nClick to refresh now`
+//   formatErrorTitle({error, lastPrice, lastQuote, lastAt}) ->
+//     `ETH: price update failed (${error})\nLast: ${formattedPrice} ${lastQuote} at ${formatTime(lastAt)}\nClick to retry`
 //     when lastPrice is null/undefined the middle line is `No price yet`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -63,7 +63,7 @@ test('sources: Binance first, Coinbase second, exact URLs, parse live response s
 
 test('fetchEthPrice: Binance ok -> Binance price, Coinbase not called', async () => {
   const f = fakeFetch({ [BINANCE_URL]: ok(BINANCE_BODY), [COINBASE_URL]: ok(COINBASE_BODY) });
-  assert.deepEqual(await fetchEthPrice(f), { price: 2414.6, source: 'Binance' });
+  assert.deepEqual(await fetchEthPrice(f), { price: 2414.6, source: 'Binance', quote: 'USDT' });
   assert.deepEqual(f.calls.map((c) => c.url), [BINANCE_URL]);
   assert.ok(f.calls[0].init && f.calls[0].init.signal, 'fetch must receive an AbortSignal');
 });
@@ -73,6 +73,7 @@ for (const [label, binance] of [
   ['HTTP 500', status(500)],
   ['network error', () => { throw new TypeError('Failed to fetch'); }],
   ['bad json', { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token'); } }],
+  ['unexpected pair', ok({ symbol: 'BTCUSDT', price: '2414.60' })],
   ['missing price field', ok({ symbol: 'ETHUSDT' })],
   ['non-numeric price', ok({ symbol: 'ETHUSDT', price: 'abc' })],
   ['zero price', ok({ symbol: 'ETHUSDT', price: '0' })],
@@ -80,7 +81,7 @@ for (const [label, binance] of [
 ]) {
   test(`fetchEthPrice: Binance ${label} -> falls back to Coinbase`, async () => {
     const f = fakeFetch({ [BINANCE_URL]: binance, [COINBASE_URL]: ok(COINBASE_BODY) });
-    assert.deepEqual(await fetchEthPrice(f), { price: 2410.735, source: 'Coinbase' });
+    assert.deepEqual(await fetchEthPrice(f), { price: 2410.735, source: 'Coinbase', quote: 'USD' });
     assert.deepEqual(f.calls.map((c) => c.url), [BINANCE_URL, COINBASE_URL]);
   });
 }
@@ -92,7 +93,7 @@ test('fetchEthPrice: hanging source is aborted after timeoutMs and next source i
   });
   const f = fakeFetch({ [BINANCE_URL]: hang, [COINBASE_URL]: ok(COINBASE_BODY) });
   const t0 = Date.now();
-  assert.deepEqual(await fetchEthPrice(f, SOURCES, 50), { price: 2410.735, source: 'Coinbase' });
+  assert.deepEqual(await fetchEthPrice(f, SOURCES, 50), { price: 2410.735, source: 'Coinbase', quote: 'USD' });
   assert.ok(aborted, 'hanging request must be aborted via init.signal');
   assert.ok(Date.now() - t0 < 2000);
 });
@@ -156,15 +157,15 @@ test('formatUsd / formatTime', () => {
 test('formatTitle', () => {
   const at = new Date(2026, 9, 19, 0, 50, 5);
   const t = at.toLocaleTimeString(undefined, TIME_OPTS);
-  assert.equal(formatTitle({ price: 2414.6, source: 'Binance', at }),
-    `ETH $2,414.60 · Binance · ${t}\nClick to refresh now`);
+  assert.equal(formatTitle({ price: 2414.6, source: 'Binance', quote: 'USDT', at }),
+    `ETH/USDT 2,414.60 · Binance · ${t}\nClick to refresh now`);
 });
 
 test('formatErrorTitle with and without last price', () => {
   const at = new Date(2026, 9, 19, 0, 50, 5);
   const t = at.toLocaleTimeString(undefined, TIME_OPTS);
-  assert.equal(formatErrorTitle({ error: 'Binance: HTTP 503; Coinbase: Failed to fetch', lastPrice: 2414.6, lastAt: at }),
-    `ETH: price update failed (Binance: HTTP 503; Coinbase: Failed to fetch)\nLast: $2,414.60 at ${t}\nClick to retry`);
+  assert.equal(formatErrorTitle({ error: 'Binance: HTTP 503; Coinbase: Failed to fetch', lastPrice: 2414.6, lastQuote: 'USDT', lastAt: at }),
+    `ETH: price update failed (Binance: HTTP 503; Coinbase: Failed to fetch)\nLast: 2,414.60 USDT at ${t}\nClick to retry`);
   assert.equal(formatErrorTitle({ error: 'x', lastPrice: null, lastAt: null }),
     'ETH: price update failed (x)\nNo price yet\nClick to retry');
 });
